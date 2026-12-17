@@ -1,0 +1,6 @@
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules/
+client/friday/dist/
+server/uploads/documents/
