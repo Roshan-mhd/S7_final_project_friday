@@ -129,6 +129,11 @@ const DocumentDetailPage = () => {
     document: null,
     error: "",
   });
+  const [documentPreview, setDocumentPreview] = useState({
+    id: null,
+    url: "",
+    error: "",
+  });
   const [flashcardState, setFlashcardState] = useState({
     id: null,
     sets: [],
@@ -258,6 +263,39 @@ const DocumentDetailPage = () => {
     flashcardState.id === id ? flashcardState.sets : [];
   const quizzes = quizState.id === id ? quizState.quizzes : [];
   const chatMessages = chatState.id === id ? chatState.messages : [];
+  const documentPreviewUrl =
+    documentPreview.id === id ? documentPreview.url : "";
+  const documentPreviewError =
+    documentPreview.id === id ? documentPreview.error : "";
+
+  useEffect(() => {
+    if (!document?.filePath) return undefined;
+
+    let active = true;
+    let objectUrl = "";
+
+    documentService
+      .getDocumentFile(id)
+      .then((file) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(file);
+        setDocumentPreview({ id, url: objectUrl, error: "" });
+      })
+      .catch((error) => {
+        if (active) {
+          setDocumentPreview({
+            id,
+            url: "",
+            error: getErrorMessage(error, "Could not load the PDF preview."),
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [document?.filePath, id]);
 
   const updateDocumentCount = (field, amount = 1) => {
     setDocumentState((current) =>
@@ -542,9 +580,9 @@ const DocumentDetailPage = () => {
                 {document.fileName}
               </p>
             </div>
-            {document.filePath && (
+            {document.filePath && documentPreviewUrl && (
               <a
-                href={document.filePath}
+                href={documentPreviewUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
@@ -645,12 +683,20 @@ const DocumentDetailPage = () => {
                     : "This PDF is still being processed. You can view it while processing finishes."}
                 </p>
               )}
-              {document.filePath ? (
+              {document.filePath && documentPreviewUrl ? (
                 <iframe
-                  src={document.filePath}
+                  src={documentPreviewUrl}
                   title={`${document.title} PDF viewer`}
                   className="h-[70vh] min-h-[560px] w-full bg-slate-100"
                 />
+              ) : document.filePath && documentPreviewError ? (
+                <p role="alert" className="p-8 text-center text-sm text-red-700">
+                  {documentPreviewError}
+                </p>
+              ) : document.filePath ? (
+                <p role="status" className="p-8 text-center text-sm text-slate-500">
+                  Loading secure PDF preview…
+                </p>
               ) : (
                 <div className="flex min-h-96 items-center justify-center p-8 text-center text-slate-500">
                   No PDF file is available to preview.
@@ -660,9 +706,9 @@ const DocumentDetailPage = () => {
                 <p className="text-xs text-slate-500">
                   If the preview doesn’t appear, open the PDF in a new tab.
                 </p>
-                {document.filePath && (
+                {document.filePath && documentPreviewUrl && (
                   <a
-                    href={document.filePath}
+                    href={documentPreviewUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="text-sm font-semibold text-orange-700 hover:text-orange-800"

@@ -10,6 +10,12 @@ const documentSchema = new mongoose.Schema(
     title: { type: String, required: [true, "Title is required"], trim: true },
     fileName: { type: String, required: true },
     filePath: { type: String, required: true },
+    storageProvider: {
+      type: String,
+      enum: ["local", "imagekit"],
+      default: "local",
+    },
+    imagekitFileId: { type: String, default: null },
     fileSize: { type: Number, required: true },
     extractedText: { type: String, default: "" },
     chunks: [

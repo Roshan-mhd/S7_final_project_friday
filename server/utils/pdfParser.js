@@ -1,13 +1,11 @@
-import fs from "fs/promises";
 import { PDFParse } from "pdf-parse";
 
 //extract txt from pdf
 
-export const extractTextFromPDF = async (filePath) => {
+export const extractTextFromPDF = async (pdfBuffer) => {
   let parser;
   try {
-    const dataBuffer = await fs.readFile(filePath);
-    parser = new PDFParse({ data: new Uint8Array(dataBuffer) });
+    parser = new PDFParse({ data: new Uint8Array(pdfBuffer) });
     const result = await parser.getText();
 
     return { text: result.text, numPages: result.total };

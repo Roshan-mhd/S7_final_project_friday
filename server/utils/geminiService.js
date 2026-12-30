@@ -151,10 +151,7 @@ ${text.substring(0, 15000)}`;
           }
         }
       }
-      const correctOptionIndex = findCorrectOptionIndex(
-        options,
-        correctAnswer,
-      );
+      const correctOptionIndex = findCorrectOptionIndex(options, correctAnswer);
       if (question && options.length === 4 && correctOptionIndex !== -1) {
         questions.push({
           question,
@@ -225,9 +222,10 @@ export const chatWithContext = async (question, chunks) => {
     .map((c, i) => `[chunks ${i + 1}]\n${c.content}`)
     .join(`\n\n`);
 
-  const prompt = `Based on the following context from a document, analyze the context and answerthe user's question. 
+  const prompt = `Based on the following context from a document, analyze the context and answer the user's question. 
   also dont mention anything like "based on the context" or "as given in the document" in the response. 
-   If the answer is not in the context, say so.
+    also if the question is related to  any of the contents from the context answer them also regardless of if the answer
+    is in the context or not
 
 Context:
 ${context}

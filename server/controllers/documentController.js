@@ -5,15 +5,35 @@ import { extractTextFromPDF } from "../utils/pdfParser.js";
 import { chunkText } from "../utils/textChunker.js";
 import fs from "fs/promises";
 import path from "path";
-import { fileURLToPath } from "node:url";
+import {
+  deleteDocumentFile,
+  downloadDocumentFile,
+  uploadDocumentFile,
+} from "../config/imagekit.js";
+import { legacyUploadDirectory } from "../config/multer.js";
 
-const controllerDirectory = path.dirname(fileURLToPath(import.meta.url));
+const getStoredFileName = (filePath) => {
+  try {
+    return path.basename(
+      decodeURIComponent(new URL(filePath, "http://localhost").pathname),
+    );
+  } catch {
+    return path.basename(filePath);
+  }
+};
+
+const toPublicDocument = (document) => ({
+  ...document,
+  filePath: `/api/documents/${document._id}/file`,
+});
 
 //upload document
 //post
 //private
 // /api/documents/uploads
 export const uploadDocument = async (req, res, next) => {
+  let uploadedFile;
+
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -26,7 +46,6 @@ export const uploadDocument = async (req, res, next) => {
     const { title } = req.body;
     if (!title) {
       // no title provided then adelete the file
-      await fs.unlink(req.file.path);
       return res.status(400).json({
         sucess: false,
         error: "please provide document title",
@@ -34,43 +53,43 @@ export const uploadDocument = async (req, res, next) => {
       });
     }
 
-    //construct URL for file upload
-    const baseUrl = `http://localhost:${process.env.PORT || 5000}`;
-    const fileUrl = `${baseUrl}/uploads/documents/${req.file.filename}`;
+    uploadedFile = await uploadDocumentFile(req.file.buffer, req.user._id);
 
-    //create document record
     const document = await Document.create({
       userId: req.user._id,
       title,
       fileName: req.file.originalname,
-      filePath: fileUrl,
+      filePath: uploadedFile.filePath,
+      storageProvider: "imagekit",
+      imagekitFileId: uploadedFile.fileId,
       fileSize: req.file.size,
       status: "processing",
     });
 
     //process PDF in bgrnd
-    processPDF(document._id, req.file.path).catch((err) => {
+    processPDF(document._id, req.file.buffer).catch((err) => {
       console.error("PDF processing error: ", err);
     });
 
     res.status(201).json({
       sucess: true,
-      data: document,
+      data: toPublicDocument(document.toObject()),
       message: "Document uploaded sucessfully, processing in progress",
     });
   } catch (error) {
-    //clean up file on error
-    if (req.file) {
-      await fs.unlink(req.file.path).catch(() => {});
+    if (uploadedFile?.fileId) {
+      await deleteDocumentFile(uploadedFile.fileId).catch((cleanupError) => {
+        console.error("Failed to remove orphaned ImageKit PDF:", cleanupError);
+      });
     }
     next(error);
   }
 };
 
 //helper to process PDf
-const processPDF = async (documentId, filePath) => {
+const processPDF = async (documentId, fileBuffer) => {
   try {
-    const { text } = await extractTextFromPDF(filePath);
+    const { text } = await extractTextFromPDF(fileBuffer);
     if (!text.trim()) {
       throw new Error(
         "No extractable text found in PDF; scanned PDFs require OCR.",
@@ -127,7 +146,7 @@ export const getDocuments = async (req, res, next) => {
       quizCounts.map(({ _id, count }) => [String(_id), count]),
     );
     const documentsWithCounts = documents.map((document) => ({
-      ...document,
+      ...toPublicDocument(document),
       flashcardSetCount:
         flashcardCountsByDocument.get(String(document._id)) ?? 0,
       quizCount: quizCountsByDocument.get(String(document._id)) ?? 0,
@@ -175,7 +194,7 @@ export const getDocument = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      data: { ...document, flashcardCount, quizCount },
+      data: { ...toPublicDocument(document), flashcardCount, quizCount },
     });
   } catch (error) {
     next(error);
@@ -200,19 +219,23 @@ export const deleteDocument = async (req, res, next) => {
       });
     }
 
-    const uploadedFileName = path.basename(
-      decodeURIComponent(new URL(document.filePath).pathname),
-    );
-    const uploadedFilePath = path.join(
-      controllerDirectory,
-      "../uploads/documents",
-      uploadedFileName,
-    );
+    if (document.storageProvider === "imagekit") {
+      if (!document.imagekitFileId) {
+        throw new Error("ImageKit document is missing its file ID");
+      }
+      await deleteDocumentFile(document.imagekitFileId);
+    } else if (legacyUploadDirectory) {
+      const uploadedFileName = getStoredFileName(document.filePath);
+      const uploadedFilePath = path.join(
+        legacyUploadDirectory,
+        uploadedFileName,
+      );
 
-    try {
-      await fs.unlink(uploadedFilePath);
-    } catch (fileError) {
-      if (fileError.code !== "ENOENT") throw fileError;
+      try {
+        await fs.unlink(uploadedFilePath);
+      } catch (fileError) {
+        if (fileError.code !== "ENOENT") throw fileError;
+      }
     }
 
     await Promise.all([
@@ -223,6 +246,54 @@ export const deleteDocument = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: "Document deleted sucessfully",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getDocumentFile = async (req, res, next) => {
+  try {
+    const document = await Document.findOne({
+      _id: req.params.id,
+      userId: req.user._id,
+    }).select("filePath storageProvider");
+
+    if (!document) {
+      return res.status(404).json({
+        success: false,
+        error: "Document not found",
+        statusCode: 404,
+      });
+    }
+
+    res.set("Cache-Control", "private, no-store");
+    res.type("application/pdf");
+
+    if (document.storageProvider === "imagekit") {
+      const file = await downloadDocumentFile(document.filePath);
+      return res.send(file);
+    }
+
+    if (!legacyUploadDirectory) {
+      return res.status(404).json({
+        success: false,
+        error: "Document file not found",
+        statusCode: 404,
+      });
+    }
+
+    const fileName = getStoredFileName(document.filePath);
+    if (!fileName) {
+      return res.status(404).json({
+        success: false,
+        error: "Document file not found",
+        statusCode: 404,
+      });
+    }
+
+    res.sendFile(path.join(legacyUploadDirectory, fileName), (error) => {
+      if (error && !res.headersSent) next(error);
     });
   } catch (error) {
     next(error);

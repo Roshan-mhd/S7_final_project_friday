@@ -3,6 +3,7 @@ import {
   uploadDocument,
   getDocuments,
   getDocument,
+  getDocumentFile,
   deleteDocument,
 } from "../controllers/documentController.js";
 import protect from "../middleware/auth.js";
@@ -16,6 +17,7 @@ router.use(protect);
 router.post("/uploads", upload.single("file"), uploadDocument);
 router.post("/", upload.single("file"), uploadDocument);
 router.get("/", getDocuments);
+router.get("/:id/file", getDocumentFile);
 router.get("/:id", getDocument);
 
 router.delete("/:id", deleteDocument);
